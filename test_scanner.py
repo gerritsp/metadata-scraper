@@ -157,17 +157,53 @@ class Tests(unittest.TestCase):
         self.assertEqual(rows[0]["file_path"], str(moved))
         self.assertFalse(list(self.db.execute("pragma foreign_key_check")))
 
+    def test_episode_order(self):
+        for name in ["River.S02E10.Last.mkv", "River.S02E2.First.1080p.mkv",
+                     "River.S00E01.Special.mkv", "River.S01E01.1080p.mkv"]:
+            self.fake_file(name)
+        rows = list(scanner.export_rows(self.db, self.root))
+        self.assertEqual([r["episode_order"] for r in rows], ["S00E01","S01E01","S02E02","S02E10"])
+        self.assertEqual([r["episode_title"] for r in rows], ["Special",None,"First","Last"])
+        self.assertEqual(rows[2]["episode_title_source"], "filename")
+
+    def test_missing_credits(self):
+        self.fake_file("River.S02E05.Guess.mkv")
+        def get(path, **kw):
+            if path.endswith("credits"):
+                raise OSError("No credits available")
+            return {"search/tv":{"results":[dict(id=42,name="River")]},
+                    "tv/42":dict(id=42,name="River"),
+                    "tv/42/season/2":{"episodes":[dict(id=44,episode_number=5,name="Blue")]}}[path]
+        self.assertEqual(len(online.enrich(self.db, get)), 1)
+        row = list(scanner.export_rows(self.db, self.root))[0]
+        self.assertEqual(row["episode_title"], "Blue")
+        self.assertEqual(row["episode_title_source"], "tmdb")
+        self.assertEqual(row["episode_cast"], [])
+
     def test_tv(self):
         self.fake_file()
         calls = []
         def get(path, **args):
             calls.append(path)
             return {"search/tv":{"results":[dict(id=42,name="River",first_air_date="2020-01-01")]},
-                    "tv/42":dict(id=42,name="River",number_of_seasons=3),
+                    "tv/42":dict(id=42,name="River",number_of_seasons=3,
+                                 credits={"cast":[{"name":"A River","character":"Taylor"}]}),
+                    "tv/42/season/2/episode/5/credits":dict(id=44,cast=[{"name":"Sam <Blue>"}],
+                        guest_stars=[{"name":"Alex Lee","character":"Doctor"}]),
                     "tv/42/season/2":{"episodes":[dict(id=44,episode_number=5,name="Blue",still_path="/a.jpg")]}}[path]
         self.assertFalse(online.enrich(self.db, get))
         self.assertFalse(online.enrich(self.db, get))
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 4)
+        scanner.report(self.db, self.root, [])
+        first, second = json.loads((self.root/"catalog.json").read_text(encoding="utf8"))
+        self.assertEqual(first["series_title"], "River")
+        self.assertEqual(first["episode_title"], "Blue")
+        self.assertEqual(first["cast"][0]["name"], "A River")
+        self.assertEqual(first["guest_stars"][0]["character"], "Doctor")
+        self.assertEqual(first["episode_cast"][0]["name"], "Sam <Blue>")
+        self.assertEqual(second["episode_cast"], [])
+        self.assertIsNone(second["episode_title"])
+        self.assertIn("Sam &lt;Blue&gt;", (self.root/"library.html").read_text(encoding="utf8"))
         self.assertFalse(online.enrich(self.db, get, True))
         self.assertEqual(calls.count("search/tv"), 1)
         self.assertEqual([tuple(r) for r in self.db.execute(

@@ -28,13 +28,28 @@ CREATE TABLE IF NOT EXISTS media_streams(
  codec_tag_string TEXT,profile TEXT,level INTEGER,pix_fmt TEXT,color_range TEXT,
  side_data_list TEXT,has_dovi INTEGER,has_hdr10plus INTEGER);
 CREATE TABLE IF NOT EXISTS chapters(media_file_id INTEGER REFERENCES media_files,start_sec REAL,end_sec REAL,title TEXT);
-CREATE VIEW IF NOT EXISTS catalog AS
+CREATE TABLE IF NOT EXISTS episode_credits(
+ episode_tmdb_id INTEGER PRIMARY KEY, cast_json TEXT NOT NULL, guests_json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS filename_titles(
+ file_path TEXT PRIMARY KEY REFERENCES locations(file_path) ON DELETE CASCADE, title TEXT NOT NULL);
+BEGIN;
+DROP VIEW IF EXISTS catalog;
+CREATE VIEW catalog AS
  SELECT w.id work_id,coalesce(w.title,w.parsed_title) title,w.year,w.type,i.season_num,i.episode_num,
  i.title item_title,i.air_date,i.verified,w.status,w.tmdb_id,i.tmdb_id item_tmdb_id,
  w.imdb_id,w.release_date,w.season_count,w.genres,w.certification,w.credits,w.runtime work_runtime,i.runtime episode_runtime, w.poster_path,w.backdrop_path,i.still_path,coalesce(i.overview,w.overview) overview,
+ CASE WHEN w.type='tv' THEN coalesce(w.title,w.parsed_title) END series_title,
+ CASE WHEN w.type='tv' THEN coalesce(nullif(i.title,''),ft.title) END episode_title,
+ CASE WHEN w.type='tv' THEN printf('S%02dE%02d',i.season_num,i.episode_num) END episode_order,
+ CASE WHEN w.type='tv' AND nullif(i.title,'') IS NOT NULL THEN 'tmdb'
+      WHEN ft.title IS NOT NULL THEN 'filename' END episode_title_source,
+ ec.cast_json episode_cast,ec.guests_json guest_stars,
  l.file_path,f.* FROM locations l JOIN media_files f ON f.id=l.media_file_id
  JOIN file_items fi ON fi.media_file_id=f.id JOIN media_items i ON i.id=fi.media_item_id
- JOIN works w ON w.id=i.work_id;
+ JOIN works w ON w.id=i.work_id
+ LEFT JOIN filename_titles ft ON ft.file_path=l.file_path
+ LEFT JOIN episode_credits ec ON i.type='episode' AND ec.episode_tmdb_id=i.tmdb_id;
+COMMIT;
 CREATE INDEX IF NOT EXISTS idx_streams_file ON media_streams(media_file_id);
 CREATE INDEX IF NOT EXISTS idx_chapters_file ON chapters(media_file_id);
 CREATE INDEX IF NOT EXISTS idx_locations_file ON locations(media_file_id);

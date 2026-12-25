@@ -74,3 +74,29 @@ Example SQL
 
     SELECT title, season_num, episode_num, file_path, duration_sec
     FROM catalog ORDER BY title, season_num, episode_num;
+
+## Series titles, episode order and performers
+
+Run a local scan again to update an existing database. To fetch titles and cast, set TMDB_TOKEN as described above and run
+
+    py scanner.py TestMedia --tmdb --open
+
+Refresh the browser when the terminal says Finished. Search by actor, character, show or episode. The scanner makes one extra request per verified local episode for credits and caches successful responses. Use --refresh to update them.
+
+The catalog.json export sorts each series by numeric season and episode, with season 0 specials first. Multi-episode files produce one entry per episode. This follows file numbering and assumes the same order as TMDB. It does not convert alternate streaming or DVD orders.
+
+| JSON field | Meaning |
+| --- | --- |
+| series_title | Matched show name or locally parsed series title |
+| episode_order | Label such as S02E05, with separate numeric season_num and episode_num |
+| episode_title | TMDB title or text after a single episode marker in the filename, when available |
+| episode_title_source | tmdb, filename or null |
+| cast | Up to ten top-billed series or movie performers |
+| episode_cast | Performers credited for this episode |
+| guest_stars | Guest performers credited for this episode |
+
+Each performer has name, character and tmdb_id fields. Empty arrays mean no credits were available to export. A series role alone is not proof of an appearance in a given episode. For SQLite, series and movie cast are in the credits JSON under cast. Episode cast and guest stars are JSON arrays in the catalog view.
+
+    SELECT series_title, episode_order, episode_title, episode_cast, guest_stars
+    FROM catalog WHERE type = 'tv'
+    ORDER BY series_title, work_id, season_num, episode_num;

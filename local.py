@@ -75,6 +75,25 @@ def parse(path):
     return ("tv" if season is not None else "movie", title, year, season, episodes)
 
 
+def filename_title(path):
+    """Use only the text after a single episode marker, before technical tags."""
+    stem = path.stem.replace("_", " ")
+    marker = EP.search(stem)
+    if marker and marker[4]:
+        return None
+    if not marker and SEASON.fullmatch(path.parent.name):
+        marker = re.match(r"(?i)^(?:ep?|episode[ ._-]*)?\d{1,3}\b", stem)
+    if not marker:
+        return None
+    tail = stem[marker.end():].replace(".", " ").strip(" -")
+    for tag in TAG.finditer(tail):
+        if tag[0].lower() in {"proper", "dv", "nf", "hdr"} and tail[tag.end():].strip():
+            continue
+        tail = tail[:tag.start()]
+        break
+    return " ".join(tail.strip(" -[(").split()) or None
+
+
 def fingerprint(path, size):
     block = 65536
     digest = hashlib.sha256(f"v2:{size}:".encode())
@@ -190,6 +209,11 @@ def index(db, path):
                 db.execute("""INSERT OR IGNORE INTO file_items SELECT ?,id FROM media_items
                     WHERE work_id=? AND season_num IS ? AND episode_num IS ?""", (fid, wid, season, ep))
         db.execute("INSERT OR REPLACE INTO locations VALUES(?,?)", (str(path), fid))
+        hint = filename_title(path)
+        if hint and db.execute("""SELECT count(*)=1 AND min(i.type)='episode'
+                FROM file_items fi JOIN media_items i ON i.id=fi.media_item_id
+                WHERE fi.media_file_id=?""", (fid,)).fetchone()[0]:
+            db.execute("INSERT INTO filename_titles VALUES(?,?)", (str(path), hint))
     return "reused" if row else "new"
 
 

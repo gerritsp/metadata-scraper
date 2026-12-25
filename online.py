@@ -102,6 +102,27 @@ def season_info(db, get, wid, mid, sn, cached, refresh):
              e.get("runtime"), wid, sn, e["episode_number"]))
 
 
+def episode_people(db, get, wid, mid, sn, refresh, root, errors):
+    from pathlib import Path
+    rows = db.execute("""SELECT episode_num,item_tmdb_id,file_path FROM catalog
+        WHERE work_id=? AND season_num=? AND verified=1 AND item_tmdb_id IS NOT NULL
+        AND (? OR episode_cast IS NULL)""", (wid, sn, refresh))
+    targets = {(r[0], r[1]) for r in rows if root is None or Path(r[2]).is_relative_to(root)}
+    for number, eid in sorted(targets):
+        try:
+            data = get(f"tv/{mid}/season/{sn}/episode/{number}/credits")
+            if data.get("id", eid) != eid or "cast" not in data:
+                raise ValueError("Missing or mismatched credits")
+            with db:
+                db.execute("INSERT OR REPLACE INTO episode_credits VALUES(?,?,?)",
+                           (eid, json.dumps(data.get("cast") or []),
+                            json.dumps(data.get("guest_stars") or [])))
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            if isinstance(exc, HTTPError) and exc.code in (401, 403, 429):
+                raise
+            errors.append(f"TMDB {mid} S{sn:02}E{number:02} credits: {exc}")
+
+
 def enrich(db, get, refresh=False, root=None):
     errors = []
     from pathlib import Path
@@ -122,6 +143,7 @@ def enrich(db, get, refresh=False, root=None):
             for s in db.execute("SELECT * FROM seasons WHERE work_id=?", (wid,)).fetchall():
                 with db:
                     season_info(db, get, wid, mid, s["season_num"], s["episodes_json"], refresh)
+                episode_people(db, get, wid, mid, s["season_num"], refresh, root, errors)
         except (OSError, ValueError, KeyError, TypeError) as e:
             errors.append(f"TMDB {w['parsed_title']}: {e}")
             if isinstance(e, HTTPError) and e.code in (401, 403, 429):
